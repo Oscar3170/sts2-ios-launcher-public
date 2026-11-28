@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Godot;
 using HarmonyLib;
+using MegaCrit.Sts2.Core.Helpers;
 using MegaCrit.Sts2.Core.Nodes;
 using MegaCrit.Sts2.Core.Nodes.Cards;
 using MegaCrit.Sts2.Core.Nodes.Cards.Holders;
@@ -487,6 +488,7 @@ internal sealed partial class TestDriver
         var original = player.Deck.Cards.ToArray();
         for (int i = original.Length; i < 28; i++)
             player.Deck.AddInternal(state.CloneCard(original[i % original.Length]), silent: true);
+        HashSet<NGridCardHolder> pooled = await PoolHoldersMidUnhoverAsync(player.Deck.Cards[0]);
         var screen = NDeckViewScreen.ShowScreen(player)!;
         if (IsPortraitHost() && FindAll<NBackButton>(screen).FirstOrDefault() is { } deckBack)
             await CheckSlidesAlongItsLineAsync(deckBack, "deck_back_enters_on_its_row", 45);
@@ -494,6 +496,7 @@ internal sealed partial class TestDriver
         var content = GridScrollContent(grid);
         await WaitUntilAsync(() => grid.CurrentlyDisplayedCardHolders.Any(), "native deck displayed", MediumWait);
         await WaitSecondsAsync(0.7);
+        CheckGridHoldersAtRestScale(grid, pooled);
         if (!IsPortraitHost())
         {
             _report.Check("deck_landscape_sorter_native", content.HasNode("SortingOptions"), "header stays in native scroll container");
@@ -576,6 +579,57 @@ internal sealed partial class TestDriver
         await _pointer.TapAsync(CenterOf(grid.GetCardHolder(grid.SortedCards[0])!.Hitbox));
         await WaitUntilAsync(IsInspecting, "deck card inspection after scrolling", ShortWait);
         _report.Pass("deck_tap_still_inspects_card");
+    }
+
+    private static readonly System.Reflection.MethodInfo? HolderHoverEffects =
+        AccessTools.Method(typeof(NCardHolder), "DoCardHoverEffects");
+
+    /// <summary>
+    /// Leaves the holder pool as card rewards closed mid-gesture leave it: grid holders outside any grid were hovered and let
+    /// go (the game's 0.5 s unhover tween to its own resting scale is running) and went back to the pool before that tween
+    /// finished. Out of the tree a tween only pauses. The grid can build its rows twice in one frame (native size, then the
+    /// portrait column size), handing a holder back to the pool before its tween stepped, so the whole pool is seeded: every
+    /// build draws from it.
+    /// </summary>
+    private async Task<HashSet<NGridCardHolder>> PoolHoldersMidUnhoverAsync(MegaCrit.Sts2.Core.Models.CardModel card)
+    {
+        var seeded = new HashSet<NGridCardHolder>();
+        if (HolderHoverEffects is null) return seeded;
+        var stage = new Control { Name = "PooledHolderStage" };
+        _tree.Root.AddChild(stage);
+        for (int i = 0; i < 40; i++)
+        {
+            if (NCard.Create(card) is not { } node || NGridCardHolder.Create(node) is not { } holder) break;
+            stage.AddChild(holder);
+            seeded.Add(holder);
+        }
+        await WaitFramesAsync(2);
+        foreach (NGridCardHolder holder in seeded)
+        {
+            HolderHoverEffects.Invoke(holder, new object[] { true });
+            HolderHoverEffects.Invoke(holder, new object[] { false });
+        }
+        await WaitFramesAsync(1);
+        foreach (NGridCardHolder holder in seeded) holder.QueueFreeSafely();
+        await WaitFramesAsync(2);
+        stage.QueueFree();
+        return seeded;
+    }
+
+    /// <summary>
+    /// Every card the grid shows rests at the grid's own scale (its holders' <c>SmallScale</c>: the column size in portrait,
+    /// the game's 0.8 in landscape), including holders the pool handed back with another screen's unhover tween pending.
+    /// </summary>
+    private void CheckGridHoldersAtRestScale(NCardGrid grid, HashSet<NGridCardHolder> seeded)
+    {
+        var holders = grid.CurrentlyDisplayedCardHolders.Where(holder => GodotObject.IsInstanceValid(holder)
+            && holder.IsVisibleInTree() && !HolderHovered(holder)).ToList();
+        int reused = holders.Count(seeded.Contains);
+        var off = holders.Where(holder => Mathf.Abs(holder.Scale.X - holder.SmallScale.X) > 0.01f).ToList();
+        _report.Check("deck_pooled_holder_rests_at_grid_scale", reused > 0 && off.Count == 0,
+            $"seeded={seeded.Count} reused={reused} holders={holders.Count} " +
+            $"rest={(holders.Count > 0 ? holders[0].SmallScale.X : 0f):F2} " +
+            $"off=[{string.Join(" ", off.Select(holder => $"{holder.CardModel?.Id}@{holder.Scale.X:F2}"))}]");
     }
 
     /// <summary>
