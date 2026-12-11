@@ -184,6 +184,7 @@ internal sealed partial class TestDriver
             EpochModel epoch = EpochModel.Get(EpochModel.GetId(typeof(MegaCrit.Sts2.Core.Timeline.Epochs.Silent1Epoch)));
             timelineScreen.QueueCharacterUnlock<MegaCrit.Sts2.Core.Models.Characters.Silent>(epoch);
         });
+        // The expansion closes itself once its slots are placed: 0.7 s in Fast mode since v0.115.0 (0.2 s backstop, 0.5 s fade).
         await AuditUnlockAsync("unlock-timeline", () =>
         {
             var shown = new HashSet<string>(FindAll<NEpochSlot>(timelineScreen)
@@ -191,7 +192,7 @@ internal sealed partial class TestDriver
             List<EpochSlotData> picks = EpochModel.AllEpochIds.Where(id => !shown.Contains(id)).Take(2)
                 .Select(id => new EpochSlotData(EpochModel.Get(id), EpochSlotState.NotObtained)).ToList();
             timelineScreen.QueueTimelineExpansion(picks);
-        });
+        }, settleFrames: 10);
         PopAll(menu);
 
         menu.OpenProfileScreen();
@@ -224,7 +225,7 @@ internal sealed partial class TestDriver
         _report.Pass("menu_audit_completed", $"profile={SaveManager.Instance.CurrentProfileId}");
     }
 
-    private async Task AuditUnlockAsync(string step, Action queue)
+    private async Task AuditUnlockAsync(string step, Action queue, int settleFrames = 60)
     {
         NTimelineScreen? timeline = NTimelineScreen.Instance;
         if (timeline is null)
@@ -242,7 +243,7 @@ internal sealed partial class TestDriver
             _report.Fail("audit_" + step + "_open", e.GetBaseException().Message);
             return;
         }
-        await WaitFramesAsync(60);
+        await WaitFramesAsync(settleFrames);
         Control? screen = FindAll<Control>(_tree.Root).LastOrDefault(c => c.IsVisibleInTree()
             && c.GetType().Namespace == ScreensNamespace + "Timeline.UnlockScreens");
         await AuditOpenedAsync(step, screen, async () =>
