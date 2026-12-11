@@ -152,6 +152,26 @@ public sealed class InstalledGameTests : IDisposable
         Assert.Empty(found);
     }
 
+    /// <summary>
+    /// Mod code comes only from assemblies compiled into the app. v0.115.0 added a second loader path (a manifest's extra_dlls), so this
+    /// looks at every call in the patched game rather than at the methods the patches know.
+    /// </summary>
+    [InstalledGameFact]
+    public void NoGameCodeLoadsAnAssemblyFromAFile()
+    {
+        string output = Path.Combine(_work, "loads");
+        Directory.CreateDirectory(output);
+        GameAssemblyBuilder.Build(InstalledGame.Data!, [], output);
+        using var module = Mono.Cecil.ModuleDefinition.ReadModule(Path.Combine(output, GameProfile.GameAssembly));
+        string[] loaders = ["System.Runtime.Loader.AssemblyLoadContext::LoadFromAssemblyPath", "System.Runtime.Loader.AssemblyLoadContext::LoadFromStream",
+            "System.Reflection.Assembly::LoadFrom", "System.Reflection.Assembly::LoadFile", "System.Reflection.Assembly::UnsafeLoadFrom"];
+        var found = module.GetTypes().SelectMany(t => t.Methods).Where(m => m.HasBody)
+            .SelectMany(m => m.Body.Instructions.Where(i => i.Operand is Mono.Cecil.MethodReference r && loaders.Contains(r.DeclaringType.FullName + "::" + r.Name))
+                .Select(i => m.FullName + " calls " + ((Mono.Cecil.MethodReference)i.Operand).Name))
+            .ToList();
+        Assert.Empty(found);
+    }
+
     private sealed class SignatureNames : ISignatureTypeProvider<string, object?>
     {
         public string GetArrayType(string element, ArrayShape shape) => element + "[,]";

@@ -81,6 +81,14 @@ internal static class ModLoaderPatches
         patchAll.Set(OpCodes.Call, patch.Adapter("BuiltInMods", "PatchAll"));
         foreach (var local in load.Body.Variables.Where(v => v.VariableType.FullName == "HarmonyLib.Harmony")) local.VariableType = patch.Module.TypeSystem.Object;
         patch.Record(load.FullName, "Mod code comes only from assemblies compiled into the app; a DLL on disk is never read. Harmony patches are woven at build time.");
+
+        // v0.115.0 loads a manifest's extra_dlls by path in a method of its own, before the main DLL.
+        if (patch.Type(ModManager).Methods.SingleOrDefault(m => m.Name == "LoadExtraDlls") is not { } extra) return;
+        var extraCheck = Only(extra, i => Calls(i, "MegaCrit.Sts2.Core.Modding.IModManagerFileIo", "FileExists"), "extra assembly file check");
+        var extraLoad = Only(extra, i => Calls(i, "System.Runtime.Loader.AssemblyLoadContext", "LoadFromAssemblyPath"), "extra assembly load");
+        extraCheck.Set(OpCodes.Call, patch.Adapter("BuiltInMods", "ExtraAssemblyFileExists"));
+        extraLoad.Set(OpCodes.Call, patch.Adapter("BuiltInMods", "LoadFromAssemblyPath"));
+        patch.Record(extra.FullName, "A mod's extra_dlls are never read from disk: its code is the one assembly compiled into the app.");
     }
 
     private static MethodDefinition StateMachineBody(MethodDefinition method) =>

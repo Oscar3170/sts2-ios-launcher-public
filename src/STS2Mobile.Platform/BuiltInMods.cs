@@ -125,6 +125,16 @@ public static class BuiltInMods
         return false;
     }
 
+    /// <summary>
+    /// Replaces the file check for a manifest's <c>extra_dlls</c> (v0.115.0 and later): a compiled-in mod is one assembly, so an
+    /// extra DLL is never present, and the loader skips it before it reads the file.
+    /// </summary>
+    public static bool ExtraAssemblyFileExists(object fileIo, string path)
+    {
+        _log($"Extra mod code at {path} is not loaded: code mods must be built into the app on the Mac.");
+        return false;
+    }
+
     /// <summary>Replaces AssemblyLoadContext.GetLoadContext, which has no meaning for compiled-in code.</summary>
     public static AssemblyLoadContext LoadContext(Assembly unused) => AssemblyLoadContext.Default;
 

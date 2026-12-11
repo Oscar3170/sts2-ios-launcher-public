@@ -44,15 +44,20 @@ internal static class StartupPatches
                 il.Emit(OpCodes.Ldstr, "steam");
                 il.Emit(OpCodes.Ret);
             })),
+        // v0.115.0 made OpenUrl an explicit IPlatformUtilStrategy member taking a checked WebLink and returning whether it opened.
         new("Links stay inside the app", true, patch =>
         {
             var methods = new[] { "MegaCrit.Sts2.Core.Platform.Steam.SteamPlatformUtilStrategy", "MegaCrit.Sts2.Core.Platform.Null.NullPlatformUtilStrategy" }
-                .Select(type => patch.Method(type, "OpenUrl")).ToArray();
+                .Select(type => patch.Method(type, "MegaCrit.Sts2.Core.Platform.IPlatformUtilStrategy.OpenUrl", "OpenUrl")).ToArray();
             foreach (var method in methods)
                 patch.Replace(method, "Disable external browser escape until guarded presentation is available.", il =>
                 {
                     il.Emit(OpCodes.Ldarg_1);
-                    CallAdapter(il, patch.Adapter("RuntimeServices", "RejectExternalLink"));
+                    if (method.Parameters[0].ParameterType.FullName != "System.String")
+                        il.Emit(OpCodes.Callvirt, patch.Method("MegaCrit.Sts2.Core.Platform.WebLink", "get_AbsoluteUri"));
+                    il.Emit(OpCodes.Call, patch.Adapter("RuntimeServices", "RejectExternalLink"));
+                    if (method.ReturnType.MetadataType == MetadataType.Boolean) il.Emit(OpCodes.Ldc_I4_0);
+                    il.Emit(OpCodes.Ret);
                 });
         }),
         new("No desktop system report", true, patch =>
